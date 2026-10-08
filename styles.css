@@ -3050,6 +3050,14 @@ html:not(.sm-edit-mode) .sm-faq-delete { display: none !important; }
    in JS but we also disable :hover cursor for clarity */
 .sm-edit-mode a { cursor: text !important; }
 
+/* Service cards use a stretched "Learn more" link (::before covers the
+   whole card). In the editor that invisible layer swallowed every click,
+   so the image, title, price and description couldn't be edited. Drop
+   it, and the hover lift, while editing. */
+.sm-edit-mode .service-card .service-card__cta::before { display: none; }
+.sm-edit-mode .service-card { cursor: default; }
+.sm-edit-mode .service-card:hover { transform: none; }
+
 /* Editor toolbar (sits at the top of the iframe body) */
 .sm-edit-toolbar {
   position: fixed;

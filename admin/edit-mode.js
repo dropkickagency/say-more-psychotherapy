@@ -372,8 +372,34 @@
   });
 
   //---------- Text editing ----------
+  // Inline wrappers (e.g. the <strong>$150</strong> inside a price pill)
+  // are edited as part of their enclosing text block, not as a separate
+  // nested contenteditable — otherwise clicking "$150" vs "CAD" edits two
+  // different elements and the two patches fight each other.
+  var INLINE_TAGS = { STRONG: 1, EM: 1, SPAN: 1, A: 1, B: 1, I: 1, SMALL: 1, BR: 1 };
+  function hasEditableTextAncestor(el) {
+    for (var cur = el.parentElement; cur && cur !== document.body; cur = cur.parentElement) {
+      if (cur.classList.contains("sm-editable-text")) return true;
+    }
+    return false;
+  }
+  // A <div> that directly holds text (and only inline children) — e.g.
+  // the footer copyright line or the "Say·More" wordmark. Without this,
+  // that text isn't clickable at all.
+  function isTextLeafDiv(el) {
+    var hasText = false;
+    for (var n = el.firstChild; n; n = n.nextSibling) {
+      if (n.nodeType === 3 && n.nodeValue.trim()) hasText = true;
+      else if (n.nodeType === 1 && !INLINE_TAGS[n.tagName]) return false;
+    }
+    return hasText;
+  }
   function attachTextEditors() {
-    document.querySelectorAll(TEXT_TAGS).forEach(function (el) {
+    // Document order guarantees ancestors are decorated before descendants.
+    document.querySelectorAll(TEXT_TAGS + ", div").forEach(function (el) {
+      if (el.classList.contains("sm-editable-text")) return;  // already wired
+      if (el.tagName === "DIV" && !isTextLeafDiv(el)) return;
+      if (INLINE_TAGS[el.tagName] && hasEditableTextAncestor(el)) return;
       if (!isEditableText(el)) return;
       el.classList.add("sm-editable-text");
       el.addEventListener("click", function (ev) {
