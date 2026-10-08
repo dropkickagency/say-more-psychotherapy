@@ -341,7 +341,9 @@
       const page = PAGES.find(p => p.path === path) || { label: path };
       $("currentPage").innerHTML = `<strong>${escapeHtml(page.label)}</strong> <span>${escapeHtml(path)}</span>`;
       const live = $("viewLive");
-      live.href = path;
+      // ?fresh=1 makes the page bypass the edge-cached edits feed so a
+      // just-published change shows immediately.
+      live.href = path + "?fresh=1";
       live.classList.remove("hidden");
       $("framePlaceholder").classList.add("hidden");
       const iframe = $("previewFrame");
@@ -426,7 +428,7 @@
           state.history = 0;
           updateButtons();
           if (d.published) {
-            flashStatus("Published — live on the site", "good");
+            flashStatus("Published — use View live to check it; visitors see it within ~30s", "good");
           } else {
             flashStatus("Draft saved", "info");
           }

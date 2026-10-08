@@ -26,11 +26,11 @@ export default async function handler(req, res) {
 
     // Short edge cache to protect Postgres bandwidth. Vercel serves
     // cached responses to bursts of visitors instead of hitting the DB
-    // for every page load. Stale-while-revalidate lets the CDN serve a
-    // slightly stale copy while it refreshes in the background — new
-    // Publish rolls out within ~30s. Combined with immutable /api/asset
-    // caching, most public traffic now bypasses Postgres entirely.
-    res.setHeader("Cache-Control", "public, max-age=30, s-maxage=30, stale-while-revalidate=60");
+    // for every page load. No browser cache and a short SWR window keep
+    // a fresh Publish visible to visitors within ~30s. The admin's
+    // "View live" link adds ?fresh=1, which makes the page append a
+    // unique query param here and skip the edge cache entirely.
+    res.setHeader("Cache-Control", "public, max-age=0, s-maxage=20, stale-while-revalidate=10");
     return res.status(200).json({ patches: rows });
   } catch (err) {
     console.warn("edits list error:", err && err.message);

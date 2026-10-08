@@ -132,7 +132,8 @@ var __SM_EDIT_MODE__ = false;
   // hundreds of ms. Fall back to a fresh fetch if the head snippet
   // didn't run (e.g. the page was opened in the editor iframe with ?edit=1).
   var patchesPromise = window.__SM_PATCHES_PROMISE__ || (
-    fetch('/api/edits?path=' + encodeURIComponent(window.location.pathname), { cache: 'no-store' })
+    fetch('/api/edits?path=' + encodeURIComponent(window.location.pathname) +
+      (/[?&]fresh=/.test(window.location.search) ? '&_=' + Date.now() : ''), { cache: 'no-store' })
       .then(function (r) { return r.json(); })
       .then(function (d) { return (d && d.patches) || []; })
       .catch(function () { return []; })

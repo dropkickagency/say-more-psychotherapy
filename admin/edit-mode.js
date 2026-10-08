@@ -304,6 +304,18 @@
       console.log("[sm-edit] message received:", msg.type);
     }
 
+    // Commit a text edit that's still in progress (cursor in the field)
+    // so Save / Publish never miss the change the user just typed.
+    if (msg.type === "sm-edit-save" || msg.type === "sm-edit-publish") {
+      try {
+        var active = document.activeElement;
+        if (active && active.getAttribute && active.getAttribute("contenteditable") === "true") {
+          active.blur();
+          await new Promise(function (r) { setTimeout(r, 0); });
+        }
+      } catch (e) {}
+    }
+
     if (msg.type === "sm-edit-save") {
       try {
         var r = await saveAll(false);
