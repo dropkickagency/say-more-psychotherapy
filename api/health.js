@@ -36,8 +36,10 @@ export default async function handler(req, res) {
   };
 
   // Neon-side stats — what's actually stored and how big it is, so we
-  // can eyeball what's driving the monthly transfer.
-  if (sql) {
+  // can eyeball what's driving the monthly transfer. Opt-in via ?db=1 so
+  // uptime monitors pinging /api/health don't keep Neon awake 24/7.
+  const wantsDb = req.query && req.query.db === "1";
+  if (sql && wantsDb) {
     try {
       const [
         [patches],

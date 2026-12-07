@@ -1,4 +1,4 @@
-import { sql, ensureSchema } from "../lib/db.js";
+import { sql } from "../lib/db.js";
 import { readCookie, verifyAdminToken } from "../lib/auth.js";
 
 const SITE_URL = "https://www.saymorepsychotherapy.ca";
@@ -477,8 +477,6 @@ export default async function handler(req, res) {
       return res.end("<h1>Blog not configured yet.</h1>");
     }
 
-    await ensureSchema();
-
     // Preview mode: authenticated admin can render an unpublished draft.
     // Requested with ?preview=1. Anyone without a valid admin cookie sees the
     // normal "must be published" path.
@@ -508,6 +506,9 @@ export default async function handler(req, res) {
         `;
 
     if (!rows.length) {
+      // Cache 404s at the edge so bots probing random /blog/* URLs don't
+      // wake Neon on every request. Previews are never cached.
+      res.setHeader("Cache-Control", previewAuthed ? "private, no-store" : "s-maxage=600, stale-while-revalidate=60");
       res.status(404).setHeader("Content-Type", "text/html; charset=utf-8");
       return res.end(notFoundHtml());
     }
@@ -518,7 +519,7 @@ export default async function handler(req, res) {
     if (previewAuthed) {
       res.setHeader("Cache-Control", "private, no-store");
     } else {
-      res.setHeader("Cache-Control", "s-maxage=60, stale-while-revalidate=300");
+      res.setHeader("Cache-Control", "s-maxage=600, stale-while-revalidate=86400");
     }
     res.status(200).end(html);
   } catch (err) {

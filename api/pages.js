@@ -3,7 +3,7 @@
 // pages) as configured in the admin's Nav Menu modal. script.js on
 // every public page rebuilds the primary + mobile nav from this list.
 
-import { sql, ensureSchema } from "../lib/db.js";
+import { sql } from "../lib/db.js";
 
 // MUST match STATIC_NAV in api/admin/[endpoint].js
 const STATIC_NAV = [
@@ -40,10 +40,11 @@ function buildOrdered(customRows, cfg) {
 }
 
 export default async function handler(req, res) {
-  res.setHeader("Cache-Control", "public, max-age=60, s-maxage=60, stale-while-revalidate=120");
+  // Long edge cache so nav lookups don't wake Neon on every page view.
+  // Nav changes reach visitors within ~10 min.
+  res.setHeader("Cache-Control", "public, max-age=60, s-maxage=600, stale-while-revalidate=86400");
   try {
     if (!sql) return res.status(200).json({ items: STATIC_NAV, pages: [] });
-    await ensureSchema();
     const [[cfgRow], customRows] = await Promise.all([
       sql`SELECT value FROM site_settings WHERE key = 'nav' LIMIT 1`,
       sql`
