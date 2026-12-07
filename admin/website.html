@@ -1148,10 +1148,24 @@
             const r = await AdminAPI.post("/api/admin/migrate-patches", {});
             if (!r || r.done) {
               if (i > 0) console.log("[sm-edit] migrated " + i + " legacy inline patch(es) → /api/asset URLs");
-              return;
+              break;
             }
           } catch (err) {
             console.warn("[sm-edit] migrate-patches:", err && err.message);
+            break;
+          }
+        }
+        // Then move images stored in Postgres out to Vercel Blob so they
+        // no longer go through Neon. One asset per call; the server
+        // rewrites every /api/asset/N reference to the new Blob URL.
+        for (let i = 0; i < 500; i++) {
+          try {
+            const r = await AdminAPI.post("/api/admin/migrate-assets", {});
+            if (r && r.migrated) console.log("[sm-edit] asset " + r.id + " → " + r.url + " (" + r.remaining + " left)");
+            if (r && r.failed) console.warn("[sm-edit] asset " + r.failed + " skipped: " + r.reason);
+            if (!r || r.done) return;
+          } catch (err) {
+            console.warn("[sm-edit] migrate-assets:", err && err.message);
             return;
           }
         }

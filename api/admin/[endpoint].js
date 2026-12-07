@@ -1098,6 +1098,118 @@ async function handleMigratePatches(req, res) {
   });
 }
 
+// ---- One-shot migrator: Postgres `assets` → Vercel Blob ---------------
+// Serving images out of Postgres keeps Neon in the request path, so each
+// stored asset is copied to Blob and every /api/asset/N reference (page
+// edits, blog posts, custom pages, site settings) is rewritten to the
+// Blob URL. Called in a loop from admin/website.html on editor boot —
+// ONE asset per call to stay under the function time limit. Nothing is
+// deleted: the BYTEA row stays as a backup and /api/asset/N keeps working.
+
+// Neon's HTTP driver can hand BYTEA back as a real Buffer, as the UTF-8
+// bytes of a JSON-encoded {"type":"Buffer","data":[…]}, as that object
+// already parsed, or as a psql hex string (\x89504e…). Normalise to a
+// Buffer, or return null if the shape is unrecognised.
+function assetBytes(raw) {
+  if (raw && typeof raw === "object" && !(raw instanceof Uint8Array) && Array.isArray(raw.data)) {
+    return Buffer.from(raw.data);
+  }
+  const fromText = (str) => {
+    if (str.startsWith("\\x")) return Buffer.from(str.slice(2), "hex");
+    if (str.startsWith("{") || str.startsWith("[")) {
+      try {
+        const parsed = JSON.parse(str);
+        if (parsed && Array.isArray(parsed.data)) return Buffer.from(parsed.data);
+        if (Array.isArray(parsed)) return Buffer.from(parsed);
+      } catch { /* not JSON */ }
+    }
+    return null;
+  };
+  if (raw instanceof Uint8Array) {
+    const buf = Buffer.from(raw);
+    const head = buf.subarray(0, 16).toString("latin1");
+    if (head.startsWith("{") || head.startsWith("\\x")) {
+      const decoded = fromText(buf.toString("utf8"));
+      if (decoded) return decoded;
+    }
+    return buf;
+  }
+  if (typeof raw === "string") return fromText(raw);
+  return null;
+}
+
+async function handleMigrateAssets(req, res) {
+  if (!(await requireAdmin(req, res))) return;
+  if (!assertDb(res)) return;
+  if (!process.env.BLOB_READ_WRITE_TOKEN) {
+    return res.status(200).json({ ok: true, done: true, skipped: "no-blob-token" });
+  }
+  await ensureSchema();
+
+  const [target] = await sql`
+    SELECT id, mime, filename, data, size
+    FROM assets
+    WHERE blob_url IS NULL AND blob_error IS NULL
+    ORDER BY id ASC
+    LIMIT 1
+  `;
+  if (!target) return res.status(200).json({ ok: true, migrated: 0, remaining: 0, done: true });
+
+  const buffer = assetBytes(target.data);
+  // Refuse to upload anything that doesn't decode to the recorded size —
+  // better to leave the asset on /api/asset/N than publish a corrupt file.
+  if (!buffer || !buffer.length || (target.size && buffer.length !== Number(target.size))) {
+    const reason = !buffer ? "undecodable data" : `size mismatch (${buffer.length} vs ${target.size})`;
+    await sql`UPDATE assets SET blob_error = ${reason} WHERE id = ${target.id}`;
+    return res.status(200).json({ ok: true, migrated: 0, failed: target.id, reason, done: false });
+  }
+
+  const mime = target.mime || "application/octet-stream";
+  const blob = await put(makeKey(target.filename, mime), buffer, {
+    access: "public",
+    contentType: mime,
+    addRandomSuffix: false,
+  });
+  // Match /api/asset/N with an optional absolute origin in front, but not
+  // /api/asset/N0… (the negative lookahead stops /api/asset/1 matching 12).
+  const pat = `(https?://[^/"'\\s)]+)?/api/asset/${target.id}(?![0-9])`;
+  const url = blob.url;
+  await sql`
+    UPDATE content_patches
+    SET new_content = regexp_replace(new_content, ${pat}, ${url}, 'g')
+    WHERE new_content ~ ${pat}
+  `;
+  await sql`
+    UPDATE posts
+    SET cover_image = regexp_replace(cover_image, ${pat}, ${url}, 'g'),
+        og_image    = regexp_replace(og_image,    ${pat}, ${url}, 'g'),
+        body        = regexp_replace(body,        ${pat}, ${url}, 'g')
+    WHERE cover_image ~ ${pat} OR og_image ~ ${pat} OR body ~ ${pat}
+  `;
+  await sql`
+    UPDATE pages
+    SET sections = regexp_replace(sections::text, ${pat}, ${url}, 'g')::jsonb,
+        og_image = regexp_replace(og_image, ${pat}, ${url}, 'g')
+    WHERE sections::text ~ ${pat} OR og_image ~ ${pat}
+  `;
+  await sql`
+    UPDATE site_settings
+    SET value = regexp_replace(value::text, ${pat}, ${url}, 'g')::jsonb
+    WHERE value::text ~ ${pat}
+  `;
+  // Mark done only after every reference is rewritten — if anything above
+  // throws, the next call retries this asset (a duplicate Blob upload is
+  // harmless; a half-rewritten site is not).
+  await sql`UPDATE assets SET blob_url = ${url} WHERE id = ${target.id}`;
+
+  const [left] = await sql`
+    SELECT COUNT(*)::int AS n FROM assets WHERE blob_url IS NULL AND blob_error IS NULL
+  `;
+  return res.status(200).json({
+    ok: true, migrated: 1, id: target.id, url, remaining: left.n, done: left.n === 0,
+  });
+}
+
 // ---- Nav-menu order + hide flags -------------------------------------
 // The site's nav is a mix of hardcoded static routes and user-authored
 // dynamic pages. The admin can reorder BOTH and hide individual items.
@@ -1195,6 +1307,7 @@ const ROUTES = {
   "sections":       handleSections,
   "nav":            handleNav,
   "migrate-patches":handleMigratePatches,
+  "migrate-assets": handleMigrateAssets,
   "render-section": async function(req, res) {
     if (!(await requireAdmin(req, res))) return;
     if (req.method !== "POST") return res.status(405).json({ error: "POST only." });
